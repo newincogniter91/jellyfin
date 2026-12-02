@@ -77,9 +77,33 @@ jobs:
       - name: Add nssm and license
         shell: pwsh
         run: |
-          choco install nssm -y --no-progress
-          $nssm = Get-ChildItem "C:\ProgramData\chocolatey\lib\nssm" -Recurse -Filter nssm.exe | Where-Object { $_.FullName -match 'win64' } | Select-Object -First 1
-          Copy-Item $nssm.FullName "$env:GITHUB_WORKSPACE/staging/nssm.exe"
+          $dest = "$env:GITHUB_WORKSPACE/staging/nssm.exe"
+          $found = $null
+          # 1) Chocolatey package
+          try { choco install nssm -y --no-progress } catch { Write-Host "choco failed: $_" }
+          $roots = @("C:\ProgramData\chocolatey\lib", "C:\ProgramData\chocolatey\bin", "C:\tools")
+          foreach ($r in $roots) {
+            if (Test-Path $r) {
+              $c = Get-ChildItem $r -Recurse -Filter nssm.exe -ErrorAction SilentlyContinue
+              $found = ($c | Where-Object { $_.FullName -match 'win64' } | Select-Object -First 1)
+              if (-not $found) { $found = $c | Select-Object -First 1 }
+              if ($found) { break }
+            }
+          }
+          # 2) Direct download fallbacks
+          if (-not $found) {
+            foreach ($u in @("https://nssm.cc/release/nssm-2.24.zip", "https://nssm.cc/ci/nssm-2.24-101-g897c7ad.zip")) {
+              try {
+                Invoke-WebRequest -Uri $u -OutFile nssm.zip -UseBasicParsing
+                Expand-Archive nssm.zip -DestinationPath nssm-x -Force
+                $found = Get-ChildItem nssm-x -Recurse -Filter nssm.exe | Where-Object { $_.FullName -match 'win64' } | Select-Object -First 1
+                if ($found) { break }
+              } catch { Write-Host "download failed ($u): $_" }
+            }
+          }
+          if (-not $found) { Write-Error "nssm.exe not found"; exit 1 }
+          Write-Host "Using $($found.FullName)"
+          Copy-Item $found.FullName $dest
           Copy-Item "winserver/Support Files/LICENSE" "$env:GITHUB_WORKSPACE/staging/LICENSE"
 
       - name: Build installer
