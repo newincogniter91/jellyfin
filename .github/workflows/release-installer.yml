@@ -1,0 +1,73 @@
+name: Publish installer release (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run ID of a successful 'Build Windows installer (manual)' run"
+        required: true
+      tag:
+        description: "Release tag"
+        required: true
+        default: "v12.4.0-per-version-played"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installer from the build run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ inputs.run_id }}" -R "${{ github.repository }}" -n jellyfin-12.4-patched-installer -D dist
+
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          # Jellyfin 12.4.0 with per-version played state (unofficial build)
+
+          An **unofficial** Windows x64 installer built from the official Jellyfin `v12.4` source (server and web client `v12.4`) plus one patch.
+
+          ## What the patch changes
+
+          In stock Jellyfin, when several files are grouped as versions of one item, finishing or marking one version as played marks **all** versions as played and clears their resume positions. That is wrong when the grouped files are different movies (for example `Avatar`, `Avatar - 2`, `Avatar - 3` in one folder): watching one film marks the others as watched.
+
+          This build keeps the played state and the resume position **separate for each version**. Versions stay grouped and the version picker still works.
+
+          Changes (2 files, 40 lines removed):
+          - `Emby.Server.Implementations/Session/SessionManager.cs`: removed the two `PropagatePlayedState` calls after a playback is completed.
+          - `MediaBrowser.Controller/Entities/Video.cs`: removed the `MarkPlayed` / `MarkUnplayed` overrides that propagated the state to every version.
+
+          Source: branch `12.4-patch` of this repository (the patch is commit `3a11e22` on top of tag `v12.4`).
+
+          The web client and the Android app are unchanged: both already send the `MediaSourceId` of the selected version, so only the server needed the fix.
+
+          ## Known limitations
+          - The grouped item still shows the user data of the most recently played version.
+          - The "mark as played" button on the item page acts on the primary version only.
+          - Played states that were already propagated before the update are not corrected; fix them once by hand.
+
+          ## Install
+          1. Back up your Jellyfin data folder (usually `C:\ProgramData\Jellyfin\Server`) while Jellyfin is stopped.
+          2. Run `jellyfin_12.4.0_windows-x64.exe` over an existing **12.4** installation. It updates in place and keeps your data.
+          3. The installer is **not code signed**, so Windows SmartScreen will warn: choose "More info" then "Run anyway".
+
+          ## Notes
+          - Not an official Jellyfin release and not supported by the Jellyfin project. Jellyfin is licensed under GPL-2.0; the full source is in this repository.
+          - Built with the official Jellyfin Windows installer scripts, `jellyfin-web` `v12.4`, jellyfin-ffmpeg and nssm. Static analysis was turned off in the build because the current .NET SDK flags a rule in the original 12.4 code as an error.
+          - Prepared with the help of Claude (an LLM). Tested on Windows with the Jellyfin Android app 2.7.3 as client.
+          EOF
+          sed -i 's/^          //' notes.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" dist/*.exe \
+            --repo "${{ github.repository }}" \
+            --target 12.4-patch \
+            --title "Jellyfin 12.4.0 - per-version played state (unofficial Windows installer)" \
+            --notes-file notes.md
